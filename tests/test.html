@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>テスト</title>
+<style>body{font:15px/1.6 sans-serif;margin:20px} .ng{color:#b00;font-weight:bold} iframe{width:1000px;height:700px;border:1px solid #999}</style>
+<h1>テスト</h1>
+<p>音声認識、AI、Xへの受け渡しは偽物に差し替えて、流れだけを確かめます。</p>
+<ol id="log"></ol>
+<p id="sum">実行中</p>
+<div id="stage"></div>
+<script type="module">
+import { weightedLength, describeLength } from '../chrome-extension/lib/length.js';
+import { Listener } from '../chrome-extension/lib/listen.js';
+import { tidy } from '../chrome-extension/lib/tidy.js';
+import { corrections, hasContent, restated, unclear } from '../chrome-extension/lib/compose.js';
+
+let ok = 0, ng = 0;
+function check(name, actual, expected) {
+  const pass = JSON.stringify(actual) === JSON.stringify(expected);
+  pass ? ok++ : ng++;
+  const li = document.createElement('li');
+  li.className = pass ? 'ok' : 'ng';
+  li.textContent = `${pass ? 'OK' : 'NG'} ${name}` + (pass ? '' : ` 実際=${JSON.stringify(actual)} 期待=${JSON.stringify(expected)}`);
+  document.getElementById('log').append(li);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 9000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (fn()) return true; await sleep(30); }
+  return false;
+}
+
+// ---- 文字数 ----
+check('あ140個は枠内', describeLength('あ'.repeat(140)).fits, true);
+check('あ141個は超過', describeLength('あ'.repeat(141)).fits, false);
+check('あ139個とABは枠内', weightedLength('あ'.repeat(139) + 'AB'), 280);
+check('URLは23', weightedLength('https://example.com/' + 'a'.repeat(80)), 23);
+check('日本語に続くURL', weightedLength('見て https://example.com/a。次'), 5 + 23 + 4);
+check('httpなしのURL', weightedLength('example.com'), 23);
+check('Node.jsはURL扱いしない', weightedLength('Node.js'), 7);
+check('家族の絵文字は2', weightedLength('👨‍👩‍👧‍👦'), 2);
+check('肌色と国旗は各2', weightedLength('👍🏽🇯🇵'), 4);
+check('公式の例は16', weightedLength('Hello, world! 👋'), 16);
+check('濁点の分解形をまとめる', weightedLength('か\u3099'), 2);
+check('言いよどみだけは内容なし', hasContent('えーっと、あの、うーん。'), false);
+check('短い話は内容あり', hasContent('えー、雨。'), true);
+
+check('時刻の言い直しを見つける', corrections('金曜日の3時、あ、やっぱり4時に集合。'), [{ before: '3時', after: '4時' }]);
+check('漢数字の時刻も見つける', corrections('金曜の三時、いや四時に集合。'), [{ before: '三時', after: '四時' }]);
+check('曜日の言い直しを見つける', corrections('土曜に、あ、違う、日曜に行く。'), [{ before: '土曜', after: '日曜' }]);
+check('言い直しでない時刻は触らない', corrections('3時に集合して、4時に出発。'), []);
+check('単位が違えば触らない', corrections('3人で、やっぱり4時に行く。'), []);
+
+check('主語の言い直しを見つける', restated('映画、良かった。いや、音楽はよかった。').map((r) => [r.before, r.after]), [['映画', '音楽']]);
+check('並べただけなら触らない', restated('映画が良かった。音楽が良かった。'), []);
+check('違う感想なら触らない', restated('映画がよかった。いや、音楽がひどかった。'), []);
+check('誰か分からなければ聞く', unclear('佐藤さんと鈴木さんに連絡。いや、あの人だけです。'), '「あの人」は誰のことですか？');
+check('名前があれば聞かない', unclear('佐藤さんと鈴木さんに連絡。いや、佐藤さんだけで。'), '');
+
+check('空白を詰める', tidy('映画 が 良かっ たいや音楽 が 良かっ た'), '映画が良かったいや音楽が良かった');
+check('英単語の空白は残す', tidy('Google Chrome の 拡張'), 'Google Chromeの拡張');
+check('実際の聞き取り文で見つける', restated('映画 が 良かっ たいや音楽 が 良かっ た').map((r) => [r.before, r.after]), [['映画', '音楽']]);
+check('句読点なしの時刻', corrections('金曜の3時あやっぱり4時に集合'), [{ before: '3時', after: '4時' }]);
+check('句読点なしのあの人', unclear('佐藤 さん と 鈴木 さん に 連絡 いや あの 人 だけ で'), '「あの人」は誰のことですか？');
+
+// ---- 流れ ----
+function mocks(cfg) {
+  const w = window;
+  w.sent = []; w.prompts = []; w.recs = 0; w.live = null;
+  localStorage.engine = 'online'; localStorage.consent = cfg.consent ?? '1'; localStorage.silenceSec = '2';
+  w.SpeechRecognition = class {
+    start() {
+      w.recs++; w.live = this; this.results = [];
+      setTimeout(() => {
+        if (cfg.speechError) { this.onerror({ error: cfg.speechError }); this.onend(); return; }
+        this.onstart();
+        (cfg.speech[w.recs - 1] ?? []).forEach(([text, isFinal], i) => setTimeout(() => {
+          if (this.ended) return;
+          const n = this.results.length;
+          this.results[n && !this.results[n - 1].isFinal ? n - 1 : n] = Object.assign([{ transcript: text }], { isFinal });
+          this.onresult({ results: this.results });
+        }, 100 * (i + 1)));
+        if (cfg.dropAfter && w.recs === 1) setTimeout(() => this.end(), cfg.dropAfter);
+      }, 20);
+    }
+    end() { if (!this.ended) { this.ended = true; this.onend(); } }
+    stop() {
+      setTimeout(() => {
+        const last = this.results.at(-1);
+        if (last && !last.isFinal) { last.isFinal = true; this.onresult({ results: this.results }); }
+        this.end();
+      }, 50);
+    }
+    abort() { this.end(); }
+  };
+  const session = {
+    clone: async () => session, destroy() {},
+    prompt: async (text, { signal }) => {
+      w.prompts.push(text);
+      await new Promise((r) => setTimeout(r, cfg.aiDelay ?? 50));
+      signal.throwIfAborted();
+      const a = cfg.answers[Math.min(w.prompts.length, cfg.answers.length) - 1];
+      if (a === 'FAIL') throw new Error('x');
+      return JSON.stringify(a);
+    },
+  };
+  w.LanguageModel = { availability: async () => 'available', create: async () => session };
+  Object.defineProperty(navigator, 'permissions', { value: { query: async () => ({ state: cfg.mic ?? 'granted' }) } });
+  w.chrome = { tabs: { get: async (id) => ({ id, url: cfg.tabUrl }), update: async (id, { url }) => { w.updated = id; w.sent.push(url); }, create: async ({ url }) => { w.sent.push(url); return { id: 9 }; } }, runtime: { id: 'me', onMessage: { addListener(f) { w.press = () => f({ type: 'press', tabId: 7 }, { id: cfg.senderId ?? 'me' }, () => {}); } } } };
+}
+
+const page = await (await fetch('../chrome-extension/app.html')).text();
+const base = new URL('../chrome-extension/', location.href).href;
+async function open(cfg) {
+  const frame = document.createElement('iframe');
+  document.getElementById('stage').append(frame);
+  const w = frame.contentWindow;
+  w.document.open();
+  w.document.write(page.replace('<head>', `<head><base href="${base}"><script>(${mocks})(${JSON.stringify(cfg)})<\/script>`));
+  w.document.close();
+  const $ = (id) => w.document.getElementById(id);
+  await until(() => $('work') && (!$('work').hidden || !$('needSetup').hidden) && w.press);
+  return { w, $, status: () => $('status').textContent, idle: () => $('panel').dataset.state === 'idle' };
+}
+const intent = (t) => 'https://x.com/intent/tweet?text=' + encodeURIComponent(t);
+const jobs = [];
+const P = (post, question = '') => ({ post, question });
+
+jobs.push((async () => {
+  const a = await open({ speech: [[['金曜', false], ['金曜の4時に集合', false]]], answers: [P('金曜の4時に集合。')] });
+  a.w.press();
+  await until(() => a.w.sent.length);
+  check('1回押すだけでXまで進む', a.w.sent, [intent('金曜の4時に集合。')]);
+  check('最後の発話が重複しない', a.$('memo').value, '金曜の4時に集合');
+  a.$('draft').value = '手直しした案'; a.$('draft').dispatchEvent(new Event('input'));
+  a.$('memo').value += '。雨なら改札前'; a.$('memo').dispatchEvent(new Event('input'));
+  check('メモ変更で未反映と出る', a.$('stale').hidden, false);
+  a.$('remakeBtn').click();
+  await until(() => !a.$('candidate').hidden);
+  check('メモの修正がAIに渡る', a.w.prompts.at(-1).includes('雨なら改札前'), true);
+  check('手直しした案を置き換えない', a.$('draft').value, '手直しした案');
+  check('作り直しでは勝手にXを開かない', a.w.sent.length, 1);
+  a.$('useBtn').click();
+  check('新しい案を選べる', a.$('draft').value, '金曜の4時に集合。');
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['前半です。', true]], [['後半です。', true]]], dropAfter: 700, answers: [P('まとめ')] });
+  a.w.press(); await until(() => a.w.sent.length);
+  check('認識が途中で切れても続きを聞く', a.$('memo').value, '前半です。後半です。');
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['一つ目', true]], [['二つ目', true]]], answers: [P('まとめ')] });
+  a.w.press(); await until(() => a.w.sent.length);
+  a.$('addBtn').click(); await until(() => a.w.prompts.length === 2 && a.idle());
+  check('話し足しは末尾に加わる', a.$('memo').value, '一つ目\n二つ目');
+  a.w.press(); await until(() => a.$('panel').dataset.state === 'listening');
+  a.w.press(); await until(a.idle);
+  check('無音なら案を作らない', a.w.prompts.length, 2);
+  a.$('restoreBtn').click();
+  check('ひとつ前に戻せる', a.$('memo').value, '一つ目\n二つ目');
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['長い話', true]]], answers: [P('あ'.repeat(150)), P('あ'.repeat(100))] });
+  a.w.press(); await until(() => a.w.sent.length);
+  check('長すぎたら短く書き直す', a.w.sent, [intent('あ'.repeat(100))]);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['長い話', true]]], answers: [P('あ'.repeat(150))] });
+  a.w.press(); await until(() => a.w.prompts.length === 3 && a.idle());
+  check('収まらなければXに送らず全文を残す', [a.w.sent.length, a.$('draft').value.length, a.$('sendBtn').disabled], [0, 150, true]);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['あの人だけに連絡', true]]], answers: [P('一人だけに連絡する。', 'どちらですか？')] });
+  a.w.press(); await until(() => !a.$('question').hidden);
+  check('確認事項があれば止まる', [a.w.sent.length, a.$('questionText').textContent], [0, 'どちらですか？']);
+  a.$('sendBtn').click(); await until(() => a.w.sent.length);
+  check('確認事項は本文に混ざらない', a.w.sent, [intent('一人だけに連絡する。')]);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['話', true]]], answers: ['FAIL'] });
+  a.w.press(); await until(() => a.w.prompts.length && a.idle());
+  check('失敗してもメモが残る', [a.$('memo').value, a.w.sent.length], ['話', 0]);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['話', true]]], answers: [P('案')], aiDelay: 600 });
+  a.w.press(); await until(() => a.w.prompts.length);
+  a.$('memo').value = '直した'; a.$('memo').dispatchEvent(new Event('input'));
+  await until(a.idle);
+  check('古い結果を使わない', [a.$('draft').value, a.w.sent.length], ['', 0]);
+  a.$('remakeBtn').click(); await until(() => a.w.prompts.length === 2);
+  a.$('mainBtn').click(); await until(a.idle);
+  check('生成を中止できる', [a.status().startsWith('中止'), a.$('draft').value], [true, '']);
+})());
+jobs.push((async () => {
+  const a = await open({ speechError: 'not-allowed', answers: [P('案')] });
+  a.w.press(); await until(() => a.idle() && a.status().includes('許可'));
+  check('マイク拒否を知らせる', [a.status().includes('許可されていません'), a.w.prompts.length], [true, 0]);
+})());
+jobs.push((async () => {
+  const a = await open({ mic: 'prompt', speech: [], answers: [P('案')] });
+  a.w.press(); await sleep(100);
+  check('未準備なら案内を出し録音しない', [a.$('needSetup').hidden, a.w.recs], [false, 0]);
+})());
+jobs.push((async () => {
+  const said = [[['金曜日の3時、あ、やっぱり4時に集合。', true]]];
+  const a = await open({ speech: said, tabUrl: 'https://x.com/home', answers: [P('金曜日の3時、あ、やっぱり4時に集合。'), P('金曜日の4時に集合。')] });
+  a.w.press(); await until(() => a.w.sent.length);
+  check('残った言い直しを書き直させる', a.w.sent, [intent('金曜日の4時に集合。')]);
+  check('見ているXのタブの中で開く', a.w.updated, 7);
+  await until(a.idle);
+  a.$('clearBtn').click();
+  check('消すボタンでメモと案が消える', [a.$('memo').value, a.$('draft').value], ['', '']);
+  a.$('restoreBtn').click();
+  check('消しても戻せる', a.$('draft').value, '金曜日の4時に集合。');
+  const b = await open({ speech: said, tabUrl: 'https://example.com/', answers: [P('金曜日の3時に集合。')] });
+  b.w.press(); await until(() => !b.$('question').hidden);
+  check('直らなければXに送らず確認する', [b.w.sent.length, b.$('questionText').textContent], [0, '「3時」は「4時」に直しますか？']);
+  b.$('sendBtn').click(); await until(() => b.w.sent.length);
+  check('X以外のタブは書き換えない', b.w.updated ?? null, null);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['映画、良かった。いや、音楽は良かった。', true]]], answers: [P('映画が良かった。音楽が良かった。'), P('映画の音楽が良かった。')] });
+  a.w.press(); await until(() => a.w.sent.length);
+  check('「いや」だけ消えた案を書き直させる', a.w.sent, [intent('映画の音楽が良かった。')]);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['映画、良かった。いや、音楽は良かった。', true]]], answers: [P('映画が良かった。音楽が良かった。')] });
+  a.w.press(); await until(() => !a.$('question').hidden);
+  check('直らなければどちらか聞く', [a.w.sent.length, a.$('questionText').textContent], [0, '「映画」と「音楽」のどちらの話ですか？']);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['佐藤さんと鈴木さんに連絡。いや、あの人だけです。', true]]], answers: [P('佐藤さんと鈴木さんに連絡。あの人だけです。')] });
+  a.w.press(); await until(() => !a.$('question').hidden);
+  check('あの人のままXに送らない', a.w.sent.length, 0);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['映画 が 良かっ たいや音楽 が 良かっ た', true]]], answers: [P('映画が良かった。音楽が良かった。'), P('映画の音楽が良かった。')] });
+  a.w.press(); await until(() => a.w.sent.length);
+  check('実際の聞き取り文で書き直させる', [a.$('memo').value, a.w.sent], ['映画が良かったいや音楽が良かった', [intent('映画の音楽が良かった。')]]);
+})());
+jobs.push((async () => {
+  const a = await open({ senderId: 'other', speech: [[['話', true]]], answers: [P('案')] });
+  a.w.press(); await sleep(200);
+  check('ほかの拡張機能からの合図では録音しない', a.w.recs, 0);
+})());
+{
+  let done;
+  const kept = globalThis.SpeechRecognition;
+  globalThis.SpeechRecognition = class {
+    start() { this.onstart(); let n = 0; this.t = setInterval(() => this.onresult({ results: [Object.assign([{ transcript: '音' + n++ }], { isFinal: false })] }), 50); }
+    stop() { clearInterval(this.t); setTimeout(() => this.onend(), 10); }
+    abort() {}
+  };
+  const l = new Listener({ local: false, silenceMs: 2000, onText() {}, onSilence() {}, onDone: () => { done = true; } });
+  l.maxMs = 600;
+  l.start();
+  await until(() => done, 3000);
+  check('音が続いても上限でマイクを切る', done, true);
+  globalThis.SpeechRecognition = kept;
+}
+await Promise.all(jobs);
+{
+  // 保存領域は全テストで共通なので、同意なしの確認は最後に行う
+  const a = await open({ consent: '', speech: [[['話', true]]], answers: [P('案')] });
+  a.w.press(); await sleep(200);
+  check('同意するまで録音しない', [a.$('needSetup').hidden, a.w.recs], [false, 0]);
+}
+document.getElementById('sum').textContent = `完了: ${ok} 件OK、${ng} 件NG`;
+</script>
+</html>

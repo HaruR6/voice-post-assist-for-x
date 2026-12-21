@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音声投稿アシスト for X</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <section id="setup" hidden>
+    <h1>はじめに一度だけ準備します</h1>
+    <p>終わったら、次からはXの画面で拡張アイコンを1回押して話すだけです。</p>
+    <div class="notice">
+      <b>データの扱い</b>
+      <ul>
+        <li>マイクの音声は、話した内容を文字にするためだけに使います。録音は保存しません。</li>
+        <li>文章をまとめるAIは、このPCの中で動きます。</li>
+        <li>まとめた文章は、投稿画面を開くためにXへ渡します。ブラウザの履歴にも残ることがあります。投稿ボタンを押すのはご自身です。</li>
+        <li>開発者には何も送られません。</li>
+      </ul>
+      <a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシーを読む</a>
+      <label><input type="checkbox" id="consent"> <span>内容を確認し、同意します</span></label>
+    </div>
+    <ol>
+      <li>
+        <h2>音声を文字にする方法</h2>
+        <label id="localRow"><input type="radio" name="engine" value="local"> <span><b>このPCの中で処理</b><br>音声を外に送りません。日本語データのダウンロードが必要な場合があります。</span></label>
+        <label><input type="radio" name="engine" value="online"> <span><b>Chromeの標準の音声認識</b><br>音声がインターネット経由でGoogleなど外部のサービスに送られることがあります。</span></label>
+        <button id="engineBtn">この方法で使う</button> <span class="state" id="engineState" role="status"></span>
+      </li>
+      <li>
+        <h2>マイク</h2>
+        <p>Chromeの確認が出たら「許可」を選んでください。録音は保存しません。</p>
+        <button id="micBtn">マイクを許可</button> <span class="state" id="micState" role="status"></span>
+      </li>
+      <li>
+        <h2>文章をまとめるAI</h2>
+        <p>Chrome内蔵のAIを使います。文章は外に送りません。初回のダウンロードは数GBあり、時間がかかります。</p>
+        <button id="aiBtn">AIを準備</button> <span class="state" id="aiState" role="status"></span>
+      </li>
+    </ol>
+    <button id="setupDone" class="primary" disabled>準備を終えてこのタブを閉じる</button>
+  </section>
+
+  <section id="needSetup" hidden>
+    <h1>先に準備が必要です</h1>
+    <p>準備の画面を別のタブで開きます。終わったら、Xの画面で拡張アイコンを押してください。</p>
+    <button id="needSetupBtn" class="primary">準備の画面を開く</button>
+  </section>
+
+  <section id="work" hidden>
+    <div id="panel" data-state="idle">
+      <button id="mainBtn" class="primary">話す</button>
+      <div>
+        <p id="status" role="status">ボタンを押して話してください。</p>
+        <div id="silence" aria-hidden="true"><i></i></div>
+      </div>
+    </div>
+
+    <div id="question" class="notice" hidden>
+      <b>確認してください</b>
+      <p id="questionText"></p>
+      <p class="small">音声メモを直して「まとめ直す」を押すか、投稿案がこのままでよければ「Xに入れる」を押してください。</p>
+    </div>
+
+    <div class="columns">
+      <div class="card">
+        <h2><label for="memo">音声メモ</label></h2>
+        <textarea id="memo" rows="10" placeholder="話した内容がここに出ます。直接書くこともできます。"></textarea>
+        <p id="interim"></p>
+        <div class="row">
+          <button id="addBtn">話し足す</button>
+          <button id="remakeBtn">まとめ直す</button>
+          <button id="clearBtn">消す</button>
+          <button id="copyMemoBtn">メモをコピー</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2><label for="draft">投稿案</label> <span id="length"></span></h2>
+        <textarea id="draft" rows="10" placeholder="まとめた文章がここに出ます。"></textarea>
+        <p id="stale" class="small" hidden>新しいメモの内容は未反映です。</p>
+        <div class="row">
+          <button id="sendBtn">Xに入れる</button>
+          <button id="copyBtn">コピー</button>
+        </div>
+        <div id="candidate" class="notice" hidden>
+          <b>新しくまとめた案</b>
+          <p id="candidateText"></p>
+          <button id="useBtn">この案を使う</button>
+          <button id="keepBtn">今の案を残す</button>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <label>黙ってから止まるまで
+        <select id="silenceSec">
+          <option value="2">2秒</option><option value="3">3秒</option><option value="4">4秒</option>
+          <option value="6">6秒</option><option value="8">8秒</option>
+        </select>
+      </label>
+      <button id="restoreBtn" hidden>ひとつ前の内容に戻す</button>
+      <button id="openSetup">準備の画面を開く</button>
+      <p class="small">録音は保存しません。メモと投稿案は、このパネルを閉じると消えます。</p>
+      <p class="small" id="engineNote"></p>
+      <p class="small"><a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a>　X社とは関係のない非公式の拡張機能です。</p>
+    </footer>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

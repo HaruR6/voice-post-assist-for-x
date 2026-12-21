@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "音声投稿アシスト for X",
+  "version": "1.0.0",
+  "description": "話した内容をPCの中のAIが約140字にまとめ、Xの投稿画面に入れます。投稿するのは自分です。X社とは関係のない非公式の拡張機能です。",
+  "minimum_chrome_version": "140",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": {
+    "default_title": "話してXの投稿を作る",
+    "default_icon": { "16": "icons/16.png", "48": "icons/48.png" }
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
+  "permissions": ["sidePanel", "activeTab"],
+  "side_panel": { "default_path": "app.html" },
+  "background": { "service_worker": "background.js" },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+Shift+X" }
+    }
+  }
+}
