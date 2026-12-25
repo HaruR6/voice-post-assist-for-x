@@ -16,7 +16,7 @@
       <ul>
         <li>マイクの音声は、話した内容を文字にするためだけに使います。録音は保存しません。</li>
         <li>文章をまとめるAIは、このPCの中で動きます。</li>
-        <li>まとめた文章は、投稿画面を開くためにXへ渡します。ブラウザの履歴にも残ることがあります。投稿ボタンを押すのはご自身です。</li>
+        <li>まとめた文章は、投稿画面を開くためにXへ渡します。開いているポストに返信するときは、返信先を示すために、そのポストの番号も渡します。ブラウザの履歴にも残ることがあります。投稿ボタンを押すのはご自身です。</li>
         <li>開発者には何も送られません。</li>
       </ul>
       <a href="privacy.html" target="_blank" rel="noopener">プライバシーポリシーを読む</a>
@@ -56,6 +56,11 @@
         <p id="status" role="status">ボタンを押して話してください。</p>
         <div id="silence" aria-hidden="true"><i></i></div>
       </div>
+    </div>
+
+    <div id="target" hidden>
+      <p id="targetText" role="status"></p>
+      <button id="targetBtn"></button>
     </div>
 
     <div id="question" class="notice" hidden>

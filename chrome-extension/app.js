@@ -1,12 +1,13 @@
 import { describeLength } from './lib/length.js';
 import { Listener, Recognition } from './lib/listen.js';
+import { composeUrl, findPost, isX } from './lib/target.js';
 import { compose, createSession, hasContent, modelState } from './lib/compose.js';
 
 const $ = (id) => document.getElementById(id);
 // マイクの許可はパネルでは出せないので、準備だけは通常のタブで行う
 const setupTab = new URLSearchParams(location.search).has('setup');
 let xTabId = null; // アイコンが押されたときのタブ
-const CONSENT = '1'; // データの扱いを変えたら番号を上げ、もう一度同意を求める
+const CONSENT = '2'; // データの扱いを変えたら番号を上げ、もう一度同意を求める
 const SPEECH = { langs: ['ja-JP'], processLocally: true };
 
 const LISTEN_ERRORS = {
@@ -25,6 +26,8 @@ let memoVersion = 0;      // メモが変わるたびに増える
 let draftVersion = 0;     // 投稿案のもとになったメモの版
 let draftEdited = false;
 let previous = null;
+let post = null;          // 話し始めたときに開いていたポスト
+let asReply = false;      // そのポストへの返信にするか
 
 // ---- 表示 ----
 function setState(next, message) {
@@ -52,6 +55,12 @@ function refresh() {
   $('copyBtn').disabled = !draft;
   $('stale').hidden = !draft || draftVersion === memoVersion;
   $('restoreBtn').hidden = !idle || !previous;
+  $('target').hidden = !post;
+  if (post) {
+    const who = post.name ? `@${post.name} のポスト` : '開いているポスト';
+    $('targetText').textContent = asReply ? `${who}への返信` : '普通の投稿（返信ではありません）';
+    $('targetBtn').textContent = asReply ? '普通の投稿にする' : `${who}への返信にする`;
+  }
 }
 
 function setQuestion(text) {
@@ -67,16 +76,23 @@ function setDraft(text, version) {
 }
 
 // ---- 話す ----
+const snapshot = () => (($('memo').value + $('draft').value).trim()
+  ? { memo: $('memo').value, draft: $('draft').value, post, asReply } : null);
+
 function clearAll() {
-  if (($('memo').value + $('draft').value).trim()) previous = { memo: $('memo').value, draft: $('draft').value };
+  previous = snapshot() ?? previous;
   $('memo').value = '';
   setDraft('', ++memoVersion);
   setQuestion('');
 }
 
-function listen({ append }) {
+function listen({ append, target = null }) {
   if (state !== 'idle') return;
-  if (!append) clearAll();
+  if (!append) {
+    clearAll();
+    post = target;
+    asReply = Boolean(target);
+  }
   setQuestion('');
   $('candidate').hidden = true;
   const base = append ? $('memo').value.trimEnd() + '\n' : '';
@@ -182,12 +198,15 @@ async function make({ autoSend }) {
 async function sendToX() {
   const text = $('draft').value.trim();
   try {
-    const url = 'https://x.com/intent/tweet?text=' + encodeURIComponent(text);
+    const replying = post && asReply;
+    const url = composeUrl(text, replying ? post : null);
     // 今見ているXのタブの中で投稿画面を開く。X以外の画面なら、そのページは変えずに新しいタブで開く。
     const tab = xTabId === null ? null : await chrome.tabs.get(xTabId).catch(() => null);
-    if (/^https:\/\/(x|twitter)\.com\//.test(tab?.url ?? '')) await chrome.tabs.update(tab.id, { url, active: true });
+    if (isX(tab?.url)) await chrome.tabs.update(tab.id, { url, active: true });
     else xTabId = (await chrome.tabs.create({ url })).id;
-    setState('idle', 'Xの投稿画面に入れました。読み返してから投稿してください。');
+    setState('idle', replying
+      ? 'Xの返信画面に入れました。返信先と文章を確かめてから投稿してください。'
+      : 'Xの投稿画面に入れました。読み返してから投稿してください。');
   } catch {
     setState('idle', 'Xの画面を開けませんでした。「コピー」で貼り付けてください。');
   }
@@ -310,9 +329,24 @@ $('openSetup').onclick = $('needSetupBtn').onclick = openSetupTab;
 
 // ---- 操作 ----
 // 拡張アイコンと大きなボタンは同じ動き。ただしアイコンでは、まとめている最中に中止しない。
+let starting = false;
+async function begin({ fromIcon }) {
+  if (starting) return;
+  starting = true;
+  let tab = null;
+  try {
+    // アイコンなら押されたタブ、パネルのボタンなら今見ているタブを返信先の候補にする
+    if (fromIcon) tab = await chrome.tabs.get(xTabId);
+    else [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (isX(tab?.url)) xTabId = tab.id;
+  } catch { /* 分からなければ普通の投稿にする */ }
+  starting = false;
+  listen({ append: false, target: findPost(tab?.url) });
+}
+
 function press({ fromIcon = false } = {}) {
   if ($('work').hidden) return;
-  if (state === 'idle') listen({ append: false });
+  if (state === 'idle') begin({ fromIcon });
   else if (state === 'listening') stopListening();
   else if (state === 'generating' && !fromIcon) abort.abort();
 }
@@ -321,6 +355,7 @@ $('mainBtn').onclick = () => press();
 $('addBtn').onclick = () => listen({ append: true });
 $('remakeBtn').onclick = () => make({ autoSend: false });
 $('clearBtn').onclick = () => { clearAll(); setState('idle', '消しました。「ひとつ前の内容に戻す」で戻せます。'); };
+$('targetBtn').onclick = () => { asReply = !asReply; refresh(); };
 $('sendBtn').onclick = sendToX;
 $('copyBtn').onclick = () => copy('draft');
 $('copyMemoBtn').onclick = () => copy('memo');
@@ -330,7 +365,8 @@ $('useBtn').onclick = () => { setDraft($('candidateText').textContent, memoVersi
 $('keepBtn').onclick = () => { $('candidate').hidden = true; };
 $('restoreBtn').onclick = () => {
   const back = previous;
-  previous = $('memo').value.trim() ? { memo: $('memo').value, draft: $('draft').value } : null;
+  previous = snapshot();
+  ({ post, asReply } = back);
   $('memo').value = back.memo;
   setDraft(back.draft, ++memoVersion);
   setQuestion('');

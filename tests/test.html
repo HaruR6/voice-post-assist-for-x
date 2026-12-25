@@ -10,6 +10,7 @@
 <div id="stage"></div>
 <script type="module">
 import { weightedLength, describeLength } from '../chrome-extension/lib/length.js';
+import { findPost } from '../chrome-extension/lib/target.js';
 import { Listener } from '../chrome-extension/lib/listen.js';
 import { tidy } from '../chrome-extension/lib/tidy.js';
 import { corrections, hasContent, restated, unclear } from '../chrome-extension/lib/compose.js';
@@ -63,11 +64,18 @@ check('実際の聞き取り文で見つける', restated('映画 が 良かっ 
 check('句読点なしの時刻', corrections('金曜の3時あやっぱり4時に集合'), [{ before: '3時', after: '4時' }]);
 check('句読点なしのあの人', unclear('佐藤 さん と 鈴木 さん に 連絡 いや あの 人 だけ で'), '「あの人」は誰のことですか？');
 
+check('ポストのアドレスから返信先を見つける', findPost('https://x.com/abc_1/status/1234567890?s=20'), { id: '1234567890', name: 'abc_1' });
+check('写真を開いていても見つける', findPost('https://x.com/abc/status/123/photo/1'), { id: '123', name: 'abc' });
+check('相手の名前がない形', findPost('https://x.com/i/web/status/123'), { id: '123', name: '' });
+check('タイムラインは返信にしない', findPost('https://x.com/home'), null);
+check('偽のサイトは返信にしない', [findPost('https://x.com.evil.example/a/status/1'), findPost('https://evil.example/?https://x.com/a/status/1')], [null, null]);
+check('番号でない値は使わない', findPost('https://x.com/a/status/12&text=x'), null);
+
 // ---- 流れ ----
 function mocks(cfg) {
   const w = window;
   w.sent = []; w.prompts = []; w.recs = 0; w.live = null;
-  localStorage.engine = 'online'; localStorage.consent = cfg.consent ?? '1'; localStorage.silenceSec = '2';
+  localStorage.engine = 'online'; localStorage.consent = cfg.consent ?? '2'; localStorage.silenceSec = '2';
   w.SpeechRecognition = class {
     start() {
       w.recs++; w.live = this; this.results = [];
@@ -106,7 +114,7 @@ function mocks(cfg) {
   };
   w.LanguageModel = { availability: async () => 'available', create: async () => session };
   Object.defineProperty(navigator, 'permissions', { value: { query: async () => ({ state: cfg.mic ?? 'granted' }) } });
-  w.chrome = { tabs: { get: async (id) => ({ id, url: cfg.tabUrl }), update: async (id, { url }) => { w.updated = id; w.sent.push(url); }, create: async ({ url }) => { w.sent.push(url); return { id: 9 }; } }, runtime: { id: 'me', onMessage: { addListener(f) { w.press = () => f({ type: 'press', tabId: 7 }, { id: cfg.senderId ?? 'me' }, () => {}); } } } };
+  w.chrome = { tabs: { query: async () => [{ id: 7, url: cfg.tabUrl }], get: async (id) => ({ id, url: cfg.tabUrl }), update: async (id, { url }) => { w.updated = id; w.sent.push(url); }, create: async ({ url }) => { w.sent.push(url); return { id: 9 }; } }, runtime: { id: 'me', onMessage: { addListener(f) { w.press = () => f({ type: 'press', tabId: 7 }, { id: cfg.senderId ?? 'me' }, () => {}); } } } };
 }
 
 const page = await (await fetch('../chrome-extension/app.html')).text();
@@ -258,6 +266,24 @@ jobs.push((async () => {
   check('音が続いても上限でマイクを切る', done, true);
   globalThis.SpeechRecognition = kept;
 }
+jobs.push((async () => {
+  const a = await open({ speech: [[['分かる', true]], [['二つ目', true]]], tabUrl: 'https://x.com/abc/status/123', answers: [P('分かる。')] });
+  a.w.press(); await until(() => a.$('panel').dataset.state === 'listening');
+  check('話す前に返信先が見える', [a.$('target').hidden, a.$('targetText').textContent], [false, '@abc のポストへの返信']);
+  await until(() => a.w.sent.length && a.idle());
+  check('返信画面に入れる', a.w.sent, [intent('分かる。') + '&in_reply_to=123']);
+  a.$('targetBtn').click(); a.$('sendBtn').click(); await until(() => a.w.sent.length === 2 && a.idle());
+  check('普通の投稿に切り替えられる', a.w.sent[1], intent('分かる。'));
+  a.$('targetBtn').click(); a.$('clearBtn').click(); a.$('restoreBtn').click();
+  check('戻すと返信先も戻る', a.$('targetText').textContent, '@abc のポストへの返信');
+  a.$('mainBtn').click(); await until(() => a.w.sent.length === 3);
+  check('パネルのボタンでも返信になる', a.w.sent[2].endsWith('&in_reply_to=123'), true);
+})());
+jobs.push((async () => {
+  const a = await open({ speech: [[['話', true]]], tabUrl: 'https://x.com/home', answers: [P('案')] });
+  a.w.press(); await until(() => a.w.sent.length);
+  check('タイムラインでは普通の投稿', [a.$('target').hidden, a.w.sent], [true, [intent('案')]]);
+})());
 await Promise.all(jobs);
 {
   // 保存領域は全テストで共通なので、同意なしの確認は最後に行う

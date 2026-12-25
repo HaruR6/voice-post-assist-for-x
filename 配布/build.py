@@ -5,7 +5,7 @@ src = root.parent / 'chrome-extension'
 # 入れてよいファイルだけを並べる。知らないファイルがあれば止めて、混入を防ぐ
 ALLOWED = ['manifest.json', 'background.js', 'app.html', 'app.css', 'app.js', 'privacy.html',
            'icons/16.png', 'icons/48.png', 'icons/128.png',
-           'lib/compose.js', 'lib/length.js', 'lib/listen.js', 'lib/tidy.js']
+           'lib/compose.js', 'lib/length.js', 'lib/listen.js', 'lib/target.js', 'lib/tidy.js']
 found = sorted(p.relative_to(src).as_posix() for p in src.rglob('*') if p.is_file())
 if found != sorted(ALLOWED):
     sys.exit(f'ファイルの過不足: {set(found) ^ set(ALLOWED)}')

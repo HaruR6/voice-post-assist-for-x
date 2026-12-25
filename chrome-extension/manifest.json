@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "音声投稿アシスト for X",
-  "version": "1.0.0",
-  "description": "話した内容をPCの中のAIが約140字にまとめ、Xの投稿画面に入れます。投稿するのは自分です。X社とは関係のない非公式の拡張機能です。",
+  "version": "1.1.0",
+  "description": "話した内容をPCの中のAIが約140字にまとめ、Xの投稿や返信の画面に入れます。投稿するのは自分です。X社とは関係のない非公式の拡張機能です。",
   "minimum_chrome_version": "140",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": {
